@@ -18,12 +18,14 @@ provider (Groq, Gemini) in the middle of a conversation.
 src/ai_chat/
   config.py               # Settings
   models.py               # Role, Message (own types, no LangChain)
-  errors.py               # ProviderError, ProviderNotConfiguredError
-  chat.py                 # Chat: send(text), switch_provider(name)
+  errors.py               # ChatError, ProviderError and two subclasses
+  chat.py                 # Chat: send(text), switch_provider(provider)
   providers/
     base.py               # LLMProvider protocol: generate(messages) -> str
-    langchain_provider.py # one adapter over any LangChain chat model
-    registry.py           # "groq" | "gemini" -> LLMProvider
+    langchain_provider.py # base class over any LangChain chat model
+    groq.py               # GroqProvider(settings)
+    gemini.py             # GeminiProvider(settings)
+    registry.py           # "groq" | "gemini" -> provider class
 scripts/
   chat_cli.py             # interactive chat, "/switch <name>", "/quit"
   compare_providers.py    # one prompt to every configured provider
@@ -36,7 +38,7 @@ tests/                    # offline, use a fake provider
   so switching keeps context.
 - A provider is available only if its API key is set; otherwise
   `ProviderNotConfiguredError`. Provider failures are wrapped in `ProviderError`.
-- Adding a provider = one entry in the registry.
+- Adding a provider = one new class in `providers/` and one entry in the registry.
 - Keep code simple and readable: no extra abstractions, short functions,
   type hints everywhere, English only, PEP 8 / PEP 257.
 - Pick the current free-tier model for each provider from its official docs.
@@ -48,6 +50,6 @@ Persistent/pluggable storage (Task 002), streaming, FastAPI (Task 003).
 - `poetry install` works; `ruff`, `mypy`, `pytest` pass.
 - Unit tests cover `Chat` (history, system prompt, switching) and the
   registry (missing key, unknown provider) with a fake provider, no network.
-- `poetry run python scripts/chat_cli.py --provider groq` holds a
+- `poetry run python scripts/chat_cli.py groq` holds a
   multi-turn conversation; `/switch gemini` continues it with the other model.
 - README explains setup, how to get keys, and how to run the scripts.
