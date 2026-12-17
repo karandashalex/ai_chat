@@ -13,16 +13,22 @@ from ai_chat.chat import Chat
 from ai_chat.config import Settings
 from ai_chat.errors import ChatError
 from ai_chat.providers import available_providers, create_provider
+from ai_chat.storage.in_memory_store import InMemoryStore
 
 
 async def main() -> None:
     load_dotenv(find_dotenv())
     settings = Settings()
     prompt = sys.argv[1]
+    chat = Chat(InMemoryStore())
 
     for name in available_providers(settings):
         try:
-            answer = await Chat(create_provider(name, settings)).send(prompt)
+            # A fresh conversation per provider, so the answers are independent.
+            conversation_id = chat.create_conversation()
+            answer = await chat.send(
+                conversation_id, prompt, create_provider(name, settings)
+            )
         except ChatError as exc:
             answer = f"error: {exc}"
         print(f"--- {name} ---\n{answer}\n")

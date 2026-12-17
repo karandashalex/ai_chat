@@ -1,7 +1,10 @@
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
 from langchain_core.language_models import FakeListChatModel
+from langchain_core.messages import AIMessageChunk
+from langchain_core.outputs import ChatGenerationChunk
 
 from ai_chat.errors import ProviderError
 from ai_chat.models import Message
@@ -38,4 +41,30 @@ async def test_generate_shortens_long_error_messages() -> None:
         await provider.generate([Message("user", "hi")])
 
     assert len(str(exc_info.value)) < 250
+    assert isinstance(exc_info.value.__cause__, RuntimeError)
+
+
+class StreamBreaksModel(FakeListChatModel):
+    async def _astream(self, *args: Any, **kwargs: Any) -> AsyncIterator[Any]:
+        yield ChatGenerationChunk(message=AIMessageChunk(content="par"))
+        raise RuntimeError("stream broke")
+
+
+async def test_stream_yields_text_chunks() -> None:
+    provider = LangChainProvider("fake", FakeListChatModel(responses=["abc"]))
+
+    chunks = [c async for c in provider.stream([Message("user", "hi")])]
+
+    assert "".join(chunks) == "abc"
+
+
+async def test_stream_wraps_errors_raised_mid_stream() -> None:
+    provider = LangChainProvider("fake", StreamBreaksModel(responses=["unused"]))
+    received: list[str] = []
+
+    with pytest.raises(ProviderError, match="fake request failed") as exc_info:
+        async for chunk in provider.stream([Message("user", "hi")]):
+            received.append(chunk)
+
+    assert received == ["par"]
     assert isinstance(exc_info.value.__cause__, RuntimeError)
