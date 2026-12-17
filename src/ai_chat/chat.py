@@ -1,40 +1,78 @@
-"""Chat session: keeps the history and talks to the current provider."""
+"""Chat service: talks to a provider and keeps conversations in a store."""
 
-from ai_chat.models import Message
+from collections.abc import AsyncGenerator
+from uuid import UUID, uuid4
+
+from ai_chat.models import Conversation, Message
 from ai_chat.providers.base import LLMProvider
+from ai_chat.storage.conversation_store import ConversationStore
 
 
 class Chat:
-    """A conversation whose provider can be changed at any time.
+    """Stateless service over a conversation store.
 
-    History is stored as our own `Message` objects, so it stays valid
-    when the provider is switched.
+    The provider is chosen per message, so one conversation can move between
+    providers. History is stored as our own `Message` objects, so it stays
+    valid when the provider changes.
+
+    Note: two concurrent calls on the same conversation can overwrite each
+    other's context; serializing them is left to the caller (see Task 003).
     """
 
-    def __init__(self, provider: LLMProvider, system_prompt: str | None = None) -> None:
-        self._provider = provider
-        self._history: list[Message] = []
-        if system_prompt:
-            self._history.append(Message("system", system_prompt))
+    def __init__(self, store: ConversationStore) -> None:
+        self._store = store
 
-    @property
-    def provider_name(self) -> str:
-        return self._provider.name
+    def create_conversation(self, system_prompt: str | None = None) -> UUID:
+        """Start a new conversation and return its id."""
+        conversation_id = uuid4()
+        self._store.create(conversation_id, system_prompt)
+        return conversation_id
 
-    @property
-    def history(self) -> tuple[Message, ...]:
-        return tuple(self._history)
+    def history(self, conversation_id: UUID) -> list[Message]:
+        """Return a copy of the stored messages (without the system prompt)."""
+        return list(self._store.get(conversation_id).messages)
 
-    def switch_provider(self, provider: LLMProvider) -> None:
-        """Use another provider for the next messages; history is kept."""
-        self._provider = provider
-
-    async def send(self, text: str) -> str:
+    async def send(
+        self, conversation_id: UUID, text: str, provider: LLMProvider
+    ) -> str:
         """Send a user message and return the assistant reply.
 
-        If the provider fails, the history is left unchanged.
+        If the provider fails, nothing is saved.
         """
-        messages = [*self._history, Message("user", text)]
-        reply = await self._provider.generate(messages)
-        self._history = [*messages, Message("assistant", reply)]
+        user_message = Message("user", text)
+        messages = self._build_messages(self._store.get(conversation_id), user_message)
+        reply = await provider.generate(messages)
+        self._store.append(conversation_id, [user_message, Message("assistant", reply)])
         return reply
+
+    async def stream(
+        self, conversation_id: UUID, text: str, provider: LLMProvider
+    ) -> AsyncGenerator[str, None]:
+        """Send a user message and yield the reply chunk by chunk.
+
+        The exchange is saved only after the stream is fully consumed: a failed
+        or abandoned stream leaves the history unchanged.
+        """
+        user_message = Message("user", text)
+        messages = self._build_messages(self._store.get(conversation_id), user_message)
+
+        parts: list[str] = []
+        async for chunk in provider.stream(messages):
+            parts.append(chunk)
+            yield chunk
+
+        reply = Message("assistant", "".join(parts))
+        self._store.append(conversation_id, [user_message, reply])
+
+    @staticmethod
+    def _build_messages(
+        conversation: Conversation, user_message: Message
+    ) -> list[Message]:
+        """Provider input: system prompt (if any), history, the new message."""
+
+        system = (
+            [Message("system", conversation.system_prompt)]
+            if conversation.system_prompt
+            else []
+        )
+        return [*system, *conversation.messages, user_message]

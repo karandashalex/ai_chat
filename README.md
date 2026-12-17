@@ -34,8 +34,33 @@ poetry run python scripts/chat_cli.py [provider]    # default: groq
 poetry run python scripts/compare_providers.py "Explain recursion in one sentence"
 ```
 
-Inside the chat: `/switch gemini` changes the provider and keeps the history,
-`/quit` exits.
+Replies are streamed chunk by chunk. Inside the chat:
+
+- `/switch gemini` changes the provider and keeps the history,
+- `/new` starts a new conversation (its id is printed),
+- `/resume <id>` returns to an earlier conversation,
+- `/quit` exits.
+
+Conversations live in memory (`InMemoryStore`), so `/resume` works only within
+the same process.
+
+## Using `Chat` from code
+
+```python
+chat = Chat(InMemoryStore())
+conversation_id = chat.create_conversation(system_prompt="Be brief.")
+reply = await chat.send(conversation_id, "Hi", provider)
+async for chunk in chat.stream(conversation_id, "Tell me more", provider):
+    ...
+```
+
+`Chat` is stateless: conversations live in a `ConversationStore`, and the
+provider is passed per call. To persist conversations elsewhere, implement the
+`ConversationStore` protocol (`create`, `get`, `append`, `delete`).
+
+A failed call saves nothing. `stream` saves the exchange only after the stream
+is fully consumed, so a stream you stop reading early (or close) is not
+stored; read it to the end.
 
 ## Adding a provider
 
@@ -57,10 +82,12 @@ poetry run pytest
 ```
 src/ai_chat/
   config.py      Settings: API keys and models from environment variables
-  models.py      Role, Message
+  models.py      Role, Message, Conversation
   errors.py      exceptions
-  chat.py        Chat: history + current provider
-  providers/     LLMProvider interface, LangChain base class, Groq, Gemini, registry
+  chat.py        Chat: send/stream over a conversation store
+  storage/       ConversationStore interface, InMemoryStore
+  providers/     LLMProvider interface (generate, stream), LangChain base class,
+                 Groq, Gemini, registry
 scripts/         manual scripts that call real providers
 tests/           offline tests with a fake provider
 ```

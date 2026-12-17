@@ -15,3 +15,7 @@ class UnknownProviderError(ProviderError):
 
 class ProviderNotConfiguredError(ProviderError):
     """The provider is supported but its API key is not set."""
+
+
+class ConversationNotFoundError(ChatError):
+    """The requested conversation does not exist."""
